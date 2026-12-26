@@ -1,0 +1,65 @@
+
+name: Build Release ZIP
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build ZIP package
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -e
+
+          FOLDER="IRL-Deck-${TAG}"
+          ZIP_NAME="${FOLDER}.zip"
+
+          mkdir -p "staging/${FOLDER}"
+
+          while IFS= read -r -d '' file; do
+            base="${file##*/}"
+
+            case "$base" in
+              .env) continue ;;
+              .env.*)
+                [[ "$base" == ".env.example" ]] || continue
+                ;;
+              *.pem|*.key|*.p12|*.pfx|*.pyc|*.pyo)
+                continue
+                ;;
+            esac
+
+            case "$file" in
+              data/*|*/data/*|.git/*|*/.git/*|\
+              .venv/*|venv/*|node_modules/*|*/node_modules/*|\
+              __pycache__/*|*/__pycache__/*|secrets/*|*/secrets/*)
+                continue
+                ;;
+            esac
+
+            mkdir -p "staging/${FOLDER}/$(dirname "$file")"
+            cp "$file" "staging/${FOLDER}/${file}"
+
+          done < <(git ls-files -z)
+
+          cd staging
+          zip -qr "$GITHUB_WORKSPACE/${ZIP_NAME}" "$FOLDER"
+
+          echo "Created ${ZIP_NAME}"
+
+      - name: Attach ZIP to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: IRL-Deck-${{ github.event.release.tag_name }}.zip
+          fail_on_unmatched_files: true
