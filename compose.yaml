@@ -1,0 +1,15 @@
+services:
+  irldeck:
+    build: .
+    env_file: .env
+    ports:
+      - "8890:8890/udp"           # SRT in
+      - "1935:1935"               # RTMP in
+      - "8787:8787"               # dashboard
+      - "127.0.0.1:6080:6080"     # full OBS screen, this PC only
+    volumes:
+      - obs:/root/.config/obs-studio
+      - ./data:/data
+    restart: unless-stopped
+volumes:
+  obs:

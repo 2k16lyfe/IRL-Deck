@@ -1,0 +1,9 @@
+{"user":{"id":null,"name":"me","passwordHash":null},
+"switcher":{"bitrateSwitcherEnabled":true,"onlySwitchWhenStreaming":false,"instantlySwitchOnRecover":true,"autoSwitchNotification":false,"retryAttempts":5,
+"triggers":{"low":1200,"rtt":1500,"offline":400,"rttOffline":4000},
+"switchingScenes":{"normal":"IRL","low":"IRL Low","offline":"IRL BRB"},
+"streamServers":[{"streamServer":{"type":"Mediamtx","statsUrl":"http://127.0.0.1:9997/v3/paths/get/live"},"name":"phone","priority":0,"overrideScenes":null,"dependsOn":null,"enabled":true}]},
+"software":{"type":"Obs","host":"localhost","password":"x","port":4455},
+"chat":null,
+"optionalScenes":{"starting":null,"ending":null,"privacy":null,"refresh":null},
+"optionalOptions":{"twitchTranscodingCheck":false,"twitchTranscodingRetries":5,"twitchTranscodingDelaySeconds":15,"offlineTimeout":null,"recordWhileStreaming":false,"switchToStartingSceneOnStreamStart":false,"switchFromStartingSceneToLiveScene":false}}
