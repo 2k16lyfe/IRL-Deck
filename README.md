@@ -24,13 +24,48 @@ Phone ────────┘
 ## Requirements
 - Windows with Docker Desktop (WSL 2), x86 64-bit
 - A CPU that can encode 1080p30 in software, and about 8 Mbps spare upload
-- To stream away from home: [Tailscale](https://tailscale.com) on the PC and phone
+- To stream away from home: a VPN such as Tailscale or WireGuard, or port forwarding
 
 ## Setup
-1. Copy `.env.example` to `.env` and fill it in.
-2. Run `docker compose up -d --build` (the first build is slow).
-3. In an Administrator PowerShell, run the commands in `firewall.ps1`.
-4. Open `http://YOUR_PC_IP:8787` and sign in as `me`.
+1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) with WSL 2 and start it.
+2. Download this repo (**Code > Download ZIP**) and unzip it.
+3. Copy `.env.example` to `.env` and set:
+   - `DASH_PASSWORD`: your own password, at least 10 characters
+   - `PC_IP`: the address your phone will use to reach the PC (see below)
+   - `STREAM_KEY`: optional, you can add destinations in the dashboard
+4. In PowerShell, inside the folder, run `docker compose up -d --build`. The first build takes a while.
+5. In an **Administrator** PowerShell, run the commands in `firewall.ps1`.
+6. Open `http://YOUR_PC_IP:8787` and sign in as `me`.
+7. Set your PC to never sleep while streaming.
+
+To update, replace the files (keep `.env` and `data/`) and run step 4 again while you're not live.
+
+## Streaming away from home
+### Recommended: a VPN tunnel
+No router ports needed for video, and the dashboard stays private.
+- **[Tailscale](https://tailscale.com/download)** (easiest): install it on the PC and phone, sign in to the same account, and use the PC's `100.x.x.x` address as `PC_IP`. If you already run a subnet router, the PC's LAN address works too.
+- **[WireGuard](https://www.wireguard.com/)**: run a WireGuard server at home, connect your phone to it, and use the PC's address as reached through the tunnel.
+
+### Alternative: port forwarding
+Give the PC a fixed LAN address, then forward only these on your router:
+
+| Port | Protocol | Use |
+|------|----------|-----|
+| 8890 | UDP | SRT video in |
+| 1935 | TCP | RTMP video in |
+
+Use your public IP or a dynamic DNS name as `PC_IP`. This won't work if your provider uses CGNAT.
+
+**Never forward 8787 (dashboard) or 6080 (OBS screen).** RTMP and SRT here are not encrypted, so anyone who gets an ingest link can send video to it.
+
+### Firewall note
+`firewall.ps1` only allows RTMP and the dashboard from your local subnet and Tailscale. For port forwarding, or a WireGuard setup on a different subnet, also run this as Administrator:
+
+```powershell
+New-NetFirewallRule -DisplayName "IRLDeck RTMP any" -Direction Inbound -Protocol TCP -LocalPort 1935 -Action Allow
+```
+
+For WireGuard on a different subnet, add that subnet to the dashboard rule in `firewall.ps1` too.
 
 ## Connecting
 **Phone (Moblin):** tap **Copy RTMP** on the Phone ingest. URL is everything up to `/live`; stream key is the part after it. Set 1080p.
@@ -54,7 +89,7 @@ Add your stream keys under **Destinations** in the dashboard. `STREAM_KEY` in `.
 
 ## Security
 - Never share `.env`, the `data` folder or ingest links.
-- Don't forward these ports on your router. The dashboard uses plain HTTP, so reach it over your LAN or Tailscale.
+- The dashboard uses plain HTTP, so only reach it over your LAN or a VPN.
 
 ## Limits
 No cellular bonding (SRTLA). SRT from Moblin has not connected reliably, so use RTMP. The PC must stay on while you stream.
