@@ -3,7 +3,7 @@ ENV DEBIAN_FRONTEND=noninteractive HOME=/root
 RUN apt-get update && apt-get install -y curl ca-certificates xvfb x11vnc novnc websockify python3-pip libgl1-mesa-dri ffmpeg
 RUN curl -fL -o /tmp/obs.deb https://github.com/obsproject/obs-studio/releases/download/32.1.2/OBS-Studio-32.1.2-Ubuntu-24.04-x86_64.deb \
  && apt-get install -y /tmp/obs.deb && rm /tmp/obs.deb
-RUN pip install --break-system-packages obsws-python
+RUN pip install --break-system-packages obsws-python yt-dlp
 WORKDIR /app
 RUN mkdir bin \
  && curl -fL https://github.com/bluenviron/mediamtx/releases/download/v1.23.0/mediamtx_v1.23.0_linux_amd64.tar.gz | tar xz -C bin mediamtx \

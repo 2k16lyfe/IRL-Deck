@@ -4,6 +4,8 @@ cd "$(dirname "$0")"
 export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb
 keep() { while true; do "$@"; sleep 3; done & }
 rm -f /tmp/.X99-lock
+# the overlay browser refuses to start over a lock left by a previous container
+rm -f "$HOME"/.config/obs-studio/plugin_config/obs-browser/Singleton*
 keep Xvfb :99 -screen 0 1280x720x24 -nolisten tcp
 sleep 2
 keep ./bin/mediamtx mediamtx.yml

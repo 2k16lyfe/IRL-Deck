@@ -11,20 +11,40 @@ Phone ────────┘
 ```
 
 ## Features
-- Web dashboard: start/stop, scenes, preview, 60 s bitrate graph, audio
-- Add ingests and copy their SRT or RTMP links
-- Automatic low-bitrate and BRB switching for the Phone ingest
-- Editable BRB and Privacy screens
-- Browser overlays
-- Multistream to Twitch, YouTube, Kick or any RTMP(S) server, with on/off switches
-- One-tap Privacy button and adjustable BRB limits
-- Auto-fix when the phone signal drops and returns
-- 1080p30 at 6000 kbps
+**Streaming**
+- Switch between desktop OBS and your phone without ending the stream
+- SRT and RTMP ingests; add or delete your own, with one-tap copy links
+- Multistream to Twitch, YouTube, Kick or any RTMP(S) server, with names, edit and on/off switches
+- 1080p30 at 6000 kbps with 2 s keyframes
+
+**Staying live**
+- Automatic low-bitrate and BRB switching for the Phone ingest, with adjustable limits
+- Auto-fix when the signal drops and returns, to limit built-up delay
+- BRB and Privacy screens with your own message and picture, plus a one-tap Privacy button
+- BRB clips: upload your own or pull your top Twitch clips
+- Phone alerts through ntfy or a Discord webhook
+
+**Dashboard**
+- Start and stop, scenes, per-ingest mute, unmute, fix and show
+- Snapshot preview or smooth live video, and a 60-second bitrate graph
+- Web overlays: add a link, pick an ingest or All, drag to move and resize
+- Change your Twitch stream title and post a go-live message to Discord
+- Audio levels and source toggles
+- Collapsible Settings, and Add to Home Screen on phones
+- Pop out the full OBS screen (Docker)
+
+**Windows app** (in [`windows/`](windows/))
+- No Docker: runs from the tray with Start and Stop
+- Its own OBS, so you can stream from the same PC, with an Open my OBS button
+- Change password, start with Windows, start the server automatically
 
 ## Requirements
 - Windows with Docker Desktop (WSL 2), x86 64-bit
 - A CPU that can encode 1080p30 in software, and about 8 Mbps spare upload
 - To stream away from home: a VPN such as Tailscale or WireGuard, or port forwarding
+
+## Windows (no Docker)
+Download `windows-irldeck-x.x.x.zip` from [Releases](../../releases), unzip it and double-click `install.bat`. The steps below are for Docker.
 
 ## Setup
 1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) with WSL 2 and start it.

@@ -23,5 +23,5 @@ def save(items):
     FILE.write_text(json.dumps(items, indent=1))
     paths = "".join(f"  {k}:\n" for k in [i["key"] for i in items] + [out_path()])
     # MediaMTX reloads this file on its own; only listed paths can be published to
-    (R / "mediamtx.yml").write_text("api: yes\napiAddress: 127.0.0.1:9997\nrtsp: no\nhls: no\nwebrtc: no\nmoq: no\n"
+    (R / "mediamtx.yml").write_text("api: yes\napiAddress: 127.0.0.1:9997\nrtsp: no\nhls: yes\nhlsAddress: 127.0.0.1:8888\nhlsVariant: mpegts\nhlsSegmentDuration: 1s\nhlsSegmentCount: 7\nhlsAlwaysRemux: yes\nwebrtc: no\nmoq: no\n"
         "rtmp: yes\nrtmpAddress: :1935\nsrt: yes\nsrtAddress: :8890\npaths:\n" + paths)

@@ -1,6 +1,7 @@
 services:
   irldeck:
     build: .
+    shm_size: "1gb"  # for web overlays
     env_file: .env
     ports:
       - "8890:8890/udp"           # SRT in
