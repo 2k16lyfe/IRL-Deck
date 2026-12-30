@@ -19,7 +19,7 @@ def add_source(c, ing):
     fit = {"boundsType": "OBS_BOUNDS_SCALE_INNER", "boundsWidth": v.base_width, "boundsHeight": v.base_height}
     cfg = {"is_local_file": False, "input": f"srt://127.0.0.1:8890?streamid=read:{ing['key']}",
            "input_format": "mpegts", "reconnect_delay_sec": 2, "restart_on_activate": False,
-           "close_when_inactive": False, "clear_on_media_end": True}
+           "close_when_inactive": False, "clear_on_media_end": True, "hw_decode": os.name == "nt"}
     if scene not in [x["sceneName"] for x in c.get_scene_list().scenes]:
         c.create_scene(scene)
     if source in [x["inputName"] for x in c.get_input_list().inputs]:
@@ -33,13 +33,25 @@ def add_source(c, ing):
 
 SCREENS = {"IRL BRB": "BRB", "Privacy": "Privacy"}
 
+QUALITY = ingests.DATA / "quality.json"
+SIZES = {"1080": (1920, 1080), "720": (1280, 720)}
+
+def quality():
+    q = {"res": "1080", "fps": 30, "kbps": 6000}
+    if QUALITY.exists():
+        q.update(json.loads(QUALITY.read_text()))
+    return q
+
 def set_quality(c):
     if c.get_stream_status().output_active:
         return  # OBS can't change resolution while live
-    c.set_video_settings(numerator=30, denominator=1, base_width=1920, base_height=1080, out_width=1920, out_height=1080)
-    c.set_profile_parameter("SimpleOutput", "VBitrate", "6000")
+    q = quality()
+    width, height = SIZES[q["res"]]
+    # the canvas stays 1080p so overlays keep their places; only the output is scaled
+    c.set_video_settings(numerator=q["fps"], denominator=1, base_width=1920, base_height=1080, out_width=width, out_height=height)
+    c.set_profile_parameter("SimpleOutput", "VBitrate", str(q["kbps"]))
     c.set_profile_parameter("SimpleOutput", "UseAdvanced", "true")
-    c.set_profile_parameter("SimpleOutput", "x264Settings", "keyint=60")  # keyframe every 2 s at 30 fps
+    c.set_profile_parameter("SimpleOutput", "x264Settings", f"keyint={q['fps'] * 2}")  # keyframe every 2 s
     for scene in [x["sceneName"] for x in c.get_scene_list().scenes]:
         for i in c.get_scene_item_list(scene).scene_items:
             if i["sourceName"].startswith("Overlay "):
@@ -132,11 +144,11 @@ def relay():
                 ready = json.load(urllib.request.urlopen("http://127.0.0.1:9997/v3/paths/get/" + path, timeout=1))["ready"]
             except Exception:
                 ready = False
-            want = {d["name"]: target(d) for d in dests() if d["on"]} if ready else {}
-            for name, (p, url, _) in list(procs.items()):
-                if want.get(name) != url or p.poll() is not None:
+            want = {d["name"]: (target(d), d.get("kbps", 0)) for d in dests() if d["on"]} if ready else {}
+            for name, (p, spec, _) in list(procs.items()):
+                if want.get(name) != spec or p.poll() is not None:
                     if p.poll() is not None:
-                        errors[name] = why_failed(name, url)
+                        errors[name] = why_failed(name, spec[0])
                         print("Destination", name, "stopped:", errors[name], flush=True)
                         if ready and time.monotonic() - alerted.get(name, -999) > 300:
                             alerted[name] = time.monotonic()
@@ -144,12 +156,16 @@ def relay():
                     p.kill()
                     p.wait()
                     del procs[name]
-            for name, url in want.items():
+            for name, (url, kbps) in want.items():
                 if name not in procs:
+                    encode = ["-c", "copy"]
+                    if kbps:
+                        encode = ["-c:v", "libx264", "-preset", "veryfast", "-b:v", f"{kbps}k", "-maxrate", f"{kbps}k",
+                                  "-bufsize", f"{kbps * 2}k", "-g", str(quality()["fps"] * 2), "-pix_fmt", "yuv420p", "-c:a", "copy"]
                     with open(ingests.DATA / f"relay-{name}.log", "w") as log:
                         p = subprocess.Popen(creationflags=NOWIN, args=["ffmpeg", "-nostats", "-loglevel", "error", "-i", "rtmp://127.0.0.1:1935/" + path,
-                                              "-c", "copy", "-f", "flv", url], stderr=log)
-                    procs[name] = (p, url, time.monotonic())
+                                              *encode, "-f", "flv", url], stderr=log)
+                    procs[name] = (p, (url, kbps), time.monotonic())
         except Exception as e:
             print("Relay problem:", type(e).__name__, flush=True)
         time.sleep(3)
@@ -167,7 +183,7 @@ def dest_state():  # keys are never sent back to the browser
     for d in dests():
         p = procs.get(d["name"])
         ok = p and p[0].poll() is None and time.monotonic() - p[2] > 4
-        out.append({"name": d["name"], "service": service_of(d), "server": d["server"], "on": d["on"], "status": "off" if not d["on"] else "sending" if ok else "not sending",
+        out.append({"name": d["name"], "service": service_of(d), "server": d["server"], "kbps": d.get("kbps", 0), "on": d["on"], "status": "off" if not d["on"] else "sending" if ok else "not sending",
                     "error": "" if ok or not d["on"] else errors.get(d["name"], "")})
     return out
 
@@ -491,7 +507,7 @@ def state(c):
         except Exception:
             pass  # not an audio source
     return {"scene": scene, "live": st.output_active, "time": st.output_timecode[:8],
-            "dropped": st.output_skipped_frames, "cpu": round(c.get_stats().cpu_usage), "hls": HLS_TOKEN, "novnc": NOVNC.is_dir(), "twitch": {"linked": AUTH.exists(), "code": login.get("code", ""), "url": login.get("url", "")}, "golivemsg": golive()["msg"], "overlays": overlays(c), "clips": clips(), "channel": twitch_channel(), "pull": pull_status, "alerts": bool(alert_url()), "dests": dest_state(), "limits": limits(), "screens": screen_texts(c), "ingests": ing, "host": CFG["host"], "kbps": next(i["kbps"] for i in ing if i["name"] == "Phone"),
+            "dropped": st.output_skipped_frames, "cpu": round(c.get_stats().cpu_usage), "dock": dock_key(), "quality": quality(), "hls": HLS_TOKEN, "novnc": NOVNC.is_dir(), "twitch": {"linked": AUTH.exists(), "code": login.get("code", ""), "url": login.get("url", "")}, "golivemsg": golive()["msg"], "overlays": overlays(c), "clips": clips(), "channel": twitch_channel(), "pull": pull_status, "alerts": bool(alert_url()), "dests": dest_state(), "limits": limits(), "screens": screen_texts(c), "ingests": ing, "host": CFG["host"], "kbps": next(i["kbps"] for i in ing if i["name"] == "Phone"),
             "scenes": [x["sceneName"] for x in c.get_scene_list().scenes][::-1],
             "items": [[x["sceneItemId"], x["sourceName"], x["sceneItemEnabled"]]
                       for x in c.get_scene_item_list(scene).scene_items],
@@ -567,7 +583,10 @@ def act(cmd):
             raise ValueError("that name is already used")
         if not key or not server.startswith(("rtmp://", "rtmps://")):
             raise ValueError("need an rtmp:// or rtmps:// server and a stream key")
-        new = {"name": name, "service": service, "server": server, "key": key, "on": current["on"] if current else True}
+        kbps = str(cmd.get("kbps", "")).strip()
+        if kbps and not (kbps.isdigit() and 500 <= int(kbps) <= 20000):
+            raise ValueError("bitrate must be 500 to 20000 kbps, or blank")
+        new = {"kbps": int(kbps or 0), "name": name, "service": service, "server": server, "key": key, "on": current["on"] if current else True}
         save_dests([new if d is current else d for d in all_dests] if current else all_dests + [new])
         errors.pop(old, None)
     elif a == "alert":
@@ -607,6 +626,14 @@ def act(cmd):
                 f.unlink()
     elif a == "delclip" and v in clips():
         (CLIPS / v).unlink()
+    elif a == "quality":
+        res, fps, kbps = str(cmd.get("res")), str(cmd.get("fps")), str(cmd.get("kbps"))
+        if res not in SIZES or fps not in ("30", "60") or not (kbps.isdigit() and 500 <= int(kbps) <= 20000):
+            raise ValueError("bitrate must be 500 to 20000 kbps")
+        if c.get_stream_status().output_active:
+            raise ValueError("stop the stream before changing quality")
+        QUALITY.write_text(json.dumps({"res": res, "fps": int(fps), "kbps": int(kbps)}))
+        set_quality(c)
     elif a == "deldest":
         save_dests([d for d in dests() if d["name"] != v])
     elif a == "toggledest":
@@ -660,7 +687,8 @@ dialog input,select{width:100%}select,input:not([type=range]){background:#14121c
 <section class=half><h4>Ingest bitrate <small>past 60 sec</small></h4><button id=lim>Edit BRB limits</button><canvas id=graph width=480 height=270></canvas></section>
 <section style="grid-column:span 6"><h4>Screens</h4><div id=screens></div></section>
 <section style="grid-column:span 6"><h4>Destinations</h4><div id=dests></div><button id=newdest>+ Add destination</button></section>
-<details style="grid-column:span 6"><summary><b>Settings</b><span>▾</span></summary><h4>Preview</h4><label class=switch><input id=smooth type=checkbox><span></span></label> Smooth live video <small>Shows the raw feed, a few seconds behind, without overlays. Uses more data.</small>
+<details style="grid-column:span 6"><summary><b>Settings</b><span>▾</span></summary><h4>OBS dock</h4><button id=dock>Copy dock link</button> <small>In your desktop OBS: Docks, Custom Browser Docks, paste it. Keep the link private.</small><h4>Stream quality</h4><select id=qres><option value=1080>1080p</option><option value=720>720p</option></select><select id=qfps><option value=30>30 fps</option><option value=60>60 fps</option></select>
+<p>Bitrate (kbps)</p><input id=qkbps type=number min=500 max=20000><button id=qsave class=go>Save quality</button> <small id=qnote></small><h4>Preview</h4><label class=switch><input id=smooth type=checkbox><span></span></label> Smooth live video <small>Shows the raw feed, a few seconds behind, without overlays. Uses more data.</small>
 <h4 style="margin-top:14px">BRB clips</h4><button id=tw>Get Twitch clips</button> <button id=twdel class=stop hidden>Remove channel</button> <small id=pull></small><div id=clips></div><label class=pick>Upload clip<input id=clip type=file accept="video/mp4,video/quicktime,.mkv" hidden></label> <small id=upmsg></small>
 <h4 style="margin-top:14px">Stream title and go-live message</h4><button id=info>Edit stream info</button>
 <h4 style="margin-top:14px">Overlays</h4><div id=ovs></div><button id=ov>+ Add overlay</button>
@@ -674,6 +702,7 @@ dialog input,select{width:100%}select,input:not([type=range]){background:#14121c
 <p><button id=lsave class=go>Save</button><button id=lcancel class=off>Cancel</button></p></dialog>
 <dialog id=ddlg><h4>Stream destination</h4><p>Service</p><select id=svc><option>Twitch</option><option>YouTube</option><option>Kick</option><option>Other</option></select>
 <p>Name</p><input id=dname maxlength=30 placeholder="e.g. Main channel"><p>Server URL</p><input id=server><p>Stream key</p><input id=key type=password autocomplete=off>
+<p>Bitrate for this platform (kbps)</p><input id=dkbps type=number placeholder="Blank = same as stream"><small>A custom bitrate re-encodes the video and uses more CPU.</small>
 <p><button id=ssave class=go>Save</button><button id=scancel class=off>Cancel</button></p></dialog>
 <dialog id=adlg><h4>Phone alerts</h4><p>ntfy link (https://ntfy.sh/your-secret-topic) or Discord webhook</p><input id=aurl type=password autocomplete=off placeholder="Leave blank to turn off">
 <p><button id=asave class=go>Save and test</button><button id=acancel class=off>Cancel</button></p></dialog>
@@ -688,7 +717,7 @@ dialog input,select{width:100%}select,input:not([type=range]){background:#14121c
 <p><button id=nsave class=go>Add</button><button id=ncancel class=off>Cancel</button></p></dialog>
 <script>
 const $=id=>document.getElementById(id)
-let playing='',hls=null,names=[],held=false,gmsg='',channel='',busy=false,drag=false,drawn='',hist=Array(60).fill(0)
+let dockkey='',qfilled=false,playing='',hls=null,names=[],held=false,gmsg='',channel='',busy=false,drag=false,drawn='',hist=Array(60).fill(0)
 const el=(p,tag,text,cls,fn)=>{let e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;e.onclick=fn;p.append(e);return e}
 async function send(c){busy=true;try{let r=await fetch('/api',{method:'POST',headers:{'X-Kit':'1'},body:JSON.stringify(c)});let s=await r.json();if(s.error)$('load').textContent=s.error;else draw(s,!c.a)}catch(e){$('load').textContent='Server unreachable'}busy=false}
 function copy(t,b){let a=el(document.body,'textarea',t);a.select();document.execCommand('copy');a.remove();b.textContent='Copied'}
@@ -710,6 +739,8 @@ if(v.canPlayType('application/vnd.apple.mpegurl')){v.src=url;v.play().catch(()=>
 const go=()=>{if(playing!=url)return;hls=new Hls();hls.loadSource(url);hls.attachMedia(v)}
 if(window.Hls)return go();let t=document.createElement('script');t.src='https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.17/hls.min.js';t.onload=go;document.head.append(t)}
 function draw(s,poll){live(s)
+dockkey=s.dock
+if(!qfilled){qfilled=true;$('qres').value=s.quality.res;$('qfps').value=s.quality.fps;$('qkbps').value=s.quality.kbps}
 if(held)return
 lims=s.limits;now=s.scene;if(now!='Privacy')back=now;$('priv').textContent=now=='Privacy'?'Back to '+back:'Privacy'
 let main=s.scene=='Desktop'?'PC':s.ingests.some(i=>i.name==s.scene)?s.scene:'Phone',mk=(s.ingests.find(i=>i.name==main)||{kbps:0}).kbps
@@ -720,7 +751,7 @@ $('pv').textContent=($('vid').hidden?'On screen: ':'Live feed · scene: ')+s.sce
 let k=JSON.stringify(s.ingests.map(i=>i.key));if(k!=drawn){drawn=k;links(s)}
 texts=s.screens
 $('dests').replaceChildren()
-for(let d of s.dests){let row=el($('dests'),'div','');el(row,'span',d.service+' • '+d.name+' ');el(row,'em',d.status,d.status=='sending'?'tag ok':'tag')
+for(let d of s.dests){let row=el($('dests'),'div','');el(row,'span',d.service+' • '+d.name+(d.kbps?' • '+d.kbps+' kbps':'')+' ');el(row,'em',d.status,d.status=='sending'?'tag ok':'tag')
 let sw=el(row,'label','','switch'),box=el(sw,'input','');box.type='checkbox';box.checked=d.on;box.onclick=null;box.onchange=()=>send({a:'toggledest',v:d.name});el(sw,'span','');el(row,'button','Edit','',()=>editDest(d));el(row,'button','Remove','stop',()=>{if(confirm('Remove '+d.name+'?'))send({a:'deldest',v:d.name})})
 if(d.error)el(row,'small',d.error)}
 $('alerts').textContent=s.alerts?'Alerts on (change)':'Set up alerts'
@@ -756,9 +787,9 @@ $('lcancel').onclick=()=>$('ldlg').close()
 const URLS={Twitch:'rtmp://live.twitch.tv/app',YouTube:'rtmp://a.rtmp.youtube.com/live2'}
 $('svc').onchange=()=>{$('server').value=URLS[$('svc').value]||'';if($('svc').value=='Kick')$('server').value='rtmps://fa723fc1b171.global-contribute.live-video.net:443/app';}
 let oldName=''
-function editDest(d){oldName=d?d.name:'';$('svc').value=d?d.service:'Twitch';$('svc').onchange();if(d)$('server').value=d.server;$('dname').value=oldName;$('key').value='';$('key').placeholder=d?'Leave blank to keep saved key':'';$('ddlg').showModal()}
+function editDest(d){oldName=d?d.name:'';$('svc').value=d?d.service:'Twitch';$('svc').onchange();if(d)$('server').value=d.server;$('dname').value=oldName;$('dkbps').value=d&&d.kbps||'';$('key').value='';$('key').placeholder=d?'Leave blank to keep saved key':'';$('ddlg').showModal()}
 $('newdest').onclick=()=>editDest()
-$('ssave').onclick=()=>{send({a:'adddest',old:oldName,service:$('svc').value,name:$('dname').value||$('svc').value,server:$('server').value,key:$('key').value});$('key').value='';$('ddlg').close()}
+$('ssave').onclick=()=>{send({a:'adddest',old:oldName,service:$('svc').value,name:$('dname').value||$('svc').value,server:$('server').value,key:$('key').value,kbps:$('dkbps').value});$('key').value='';$('ddlg').close()}
 $('scancel').onclick=()=>$('ddlg').close()
 $('tw').onclick=()=>{let n=prompt('Twitch channel name',channel);if(n)send({a:'twitch',v:n})}
 let cb,grab
@@ -786,6 +817,8 @@ for(let ev of ['pointerup','pointercancel'])addEventListener(ev,()=>setTimeout((
 $('pop').onclick=()=>window.open('/obs/vnc.html?autoconnect=true&resize=scale&path=websockify','_blank')
 try{$('smooth').checked=localStorage.getItem('smooth')=='1'}catch(e){}
 $('smooth').onchange=()=>{try{localStorage.setItem('smooth',$('smooth').checked?'1':'0')}catch(e){};send({})}
+$('qsave').onclick=async()=>{$('qnote').textContent='';await send({a:'quality',res:$('qres').value,fps:$('qfps').value,kbps:$('qkbps').value});qfilled=false;$('qnote').textContent=$('load').textContent.startsWith('OBS error')?$('load').textContent:'Saved'}
+$('dock').onclick=()=>copy(location.origin+'/dock?k='+dockkey,$('dock'))
 $('add').onclick=()=>{let n=prompt('Ingest name');if(n)send({a:'add',v:n})}
 const fill=(sel,value)=>{$(sel).replaceChildren();for(let n of ['All',...names])el($(sel),'option',n).value=n
 if(value&&value!='All'&&!names.includes(value))el($(sel),'option','Keep as is').value=value;$(sel).value=value||'Phone'}
@@ -811,6 +844,47 @@ OBS_TOKEN = secrets.token_hex(16)  # lets the OBS screen's websocket through; ph
 
 HLS_TOKEN = secrets.token_hex(16)  # video players don't send the password, so the address carries this
 hls_http = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+
+DOCK_KEY = ingests.DATA / "dock.txt"
+
+def dock_key():
+    """A separate key for the OBS dock: it can only list ingests and switch between them."""
+    if not DOCK_KEY.exists():
+        DOCK_KEY.write_text(secrets.token_urlsafe(18))
+    return DOCK_KEY.read_text().strip()
+
+def dock_state(cmd):
+    c = client()
+    scene_of = lambda name: FIXED.get(name, name)
+    items = ingests.load()
+    if cmd.get("show") in [i["name"] for i in items]:
+        c.set_current_program_scene(scene_of(cmd["show"]))
+    now = c.get_current_program_scene().current_program_scene_name
+    out = []
+    for i in items:
+        try:
+            ready = json.load(urllib.request.urlopen("http://127.0.0.1:9997/v3/paths/get/" + i["key"], timeout=1))["ready"]
+        except Exception:
+            ready = False
+        on = now == scene_of(i["name"]) or (i["name"] == "Phone" and now == "IRL Low")
+        out.append({"name": i["name"], "ready": ready, "on": on})
+    return {"ingests": out}
+
+DOCK = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Ingests</title>
+<style>body{margin:0;padding:8px;background:#14121c;color:#eceaf4;font:14px system-ui}
+button{display:flex;align-items:center;gap:8px;width:100%;margin:0 0 6px;padding:10px;font:inherit;color:#fff;background:#2b2739;border:2px solid transparent;border-radius:6px;cursor:pointer}
+.on{background:#218a5b;border-color:#5fd39a}i{width:9px;height:9px;border-radius:50%;background:#b93f55}i.up{background:#5fd39a;box-shadow:0 0 0 2px #14121c}small{margin-left:auto;opacity:.7}</style>
+<div id=list>Connecting...</div>
+<script>
+const key=new URLSearchParams(location.search).get('k'),list=document.getElementById('list')
+let last=''
+async function send(body){try{let r=await fetch('/dock-api',{method:'POST',headers:{'X-Dock':key},body:JSON.stringify(body)});let s=await r.json()
+let now=JSON.stringify(s);if(now==last)return;last=now;list.replaceChildren()
+for(let i of s.ingests){let b=document.createElement('button');b.className=i.on?'on':'';let d=document.createElement('i');d.className=i.ready?'up':''
+let t=document.createElement('small');t.textContent=i.ready?'online':'offline';b.append(d,i.name,t);b.onclick=()=>send({show:i.name});list.append(b)}}
+catch(e){last='';list.textContent='Toolkit unreachable'}}
+send({});setInterval(()=>send({}),1500)
+</script>"""
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -901,6 +975,11 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
     def do_GET(self):
+        if self.path.startswith("/dock?"):
+            given = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("k", [""])[0]
+            if not hmac.compare_digest(given.encode(), dock_key().encode()):
+                return self.send_error(403)
+            return self.reply(200, DOCK, [("Cache-Control", "no-store")])
         if self.path.startswith("/hls/"):
             return self.video()
         if self.path.startswith(("/obs/", "/websockify")):
@@ -913,6 +992,14 @@ class H(BaseHTTPRequestHandler):
         elif self.ok():
             self.reply(200, PAGE)
     def do_POST(self):
+        if self.path == "/dock-api":
+            if not hmac.compare_digest(self.headers.get("X-Dock", "").encode(), dock_key().encode()):
+                return self.send_error(403)
+            try:
+                cmd = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 1000)) or "{}")
+                return self.reply(200, json.dumps(dock_state(cmd)))
+            except Exception:
+                return self.send_error(500)
         if self.ok() and self.headers.get("X-Kit"):
             if self.path.startswith("/clip?"):
                 return self.upload()

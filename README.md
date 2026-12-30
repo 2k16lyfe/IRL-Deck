@@ -10,12 +10,15 @@ Desktop OBS ──┐
 Phone ────────┘
 ```
 
+> **The Docker version is limited in quality and somewhat deprecated until there is a workaround.** It draws and encodes video on the CPU, so 1080p60 is not realistic; use 1080p30 or 720p. For 1080p60, use the [Windows app](windows/), which can use your graphics card.
+
 ## Features
 **Streaming**
 - Switch between desktop OBS and your phone without ending the stream
 - SRT and RTMP ingests; add or delete your own, with one-tap copy links
 - Multistream to Twitch, YouTube, Kick or any RTMP(S) server, with names, edit and on/off switches
-- 1080p30 at 6000 kbps with 2 s keyframes
+- Choose 1080p or 720p, 30 or 60 fps, and the bitrate (60 fps needs the Windows app with a graphics card)
+- Optional separate bitrate per platform (re-encodes on the CPU)
 
 **Staying live**
 - Automatic low-bitrate and BRB switching for the Phone ingest, with adjustable limits
@@ -30,6 +33,7 @@ Phone ────────┘
 - Web overlays: add a link, pick an ingest or All, drag to move and resize
 - Change your Twitch stream title and post a go-live message to Discord
 - Audio levels and source toggles
+- Ingest dock for desktop OBS: switch ingests without opening the dashboard
 - Collapsible Settings, and Add to Home Screen on phones
 - Pop out the full OBS screen (Docker)
 
